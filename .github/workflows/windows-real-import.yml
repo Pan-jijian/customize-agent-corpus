@@ -1,0 +1,120 @@
+# Windows 真实语料导入 / 检索 / 删除
+#
+# 本工作流在公开仓库运行（Actions 分钟免费），通过只读 deploy key checkout
+# 私有代码仓库，构建 Windows 原生件后跑真实罗河镇语料。
+# 只接受 workflow_dispatch，不运行 fork PR 的代码。
+
+name: Windows Real Import
+
+on:
+  workflow_dispatch:
+    inputs:
+      main_ref:
+        description: '私有主仓库 ref（分支/tag/commit）'
+        required: true
+        default: development
+
+jobs:
+  real-import:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Checkout private code (read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: Pan-jijian/customize-agent
+          ref: ${{ inputs.main_ref }}
+          ssh-key: ${{ secrets.MAIN_REPO_DEPLOY_KEY }}
+          path: repo
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+          cache: pnpm
+          cache-dependency-path: repo/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: repo
+        run: pnpm install --frozen-lockfile
+
+      # Windows CAD sidecar（与 desktop-build 同步骤）：DWG 解析真实链路必需。
+      - name: Build Windows CAD sidecar
+        shell: pwsh
+        working-directory: repo
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'libredwg-0.14-win64.zip'
+          for ($i = 1; $i -le 5; $i++) {
+            try {
+              Invoke-WebRequest -Uri 'https://github.com/LibreDWG/libredwg/releases/download/0.14/libredwg-0.14-win64.zip' -OutFile $zip
+              break
+            } catch {
+              Write-Warning "LibreDWG download attempt $i failed: $($_.Exception.Message)"
+              if ($i -eq 5) { throw }
+              Start-Sleep -Seconds 5
+            }
+          }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne '1ad7e15344d20b3426c3435b078d82fb84b35062815946b2cca9c5fc9810fea8') { throw "LibreDWG Windows archive hash mismatch: $hash" }
+          ./packages/cad-native/build-windows.ps1 -LibreDwgWin64Zip $zip
+
+      - name: Verify CAD sidecar
+        shell: pwsh
+        working-directory: repo
+        run: |
+          $root = 'packages/cad-native/native/win32-x64'
+          if (-not (Test-Path "$root/cad-native.exe")) { throw "missing CAD sidecar: $root/cad-native.exe" }
+          Get-ChildItem $root | Format-Table Name, Length
+
+      # PDF native addon（与 desktop-build 同步骤）：真实 PDF 解析/OCR 必需。
+      - name: Build PDF native addon
+        working-directory: repo
+        run: node apps/desktop/scripts/build-pdf-native.cjs
+
+      # 真实导入使用生产 dist（OCR 子进程按 dist 相对路径加载模型/worker）。
+      - name: Build knowledge package (dist)
+        working-directory: repo
+        run: pnpm exec turbo run build --filter=@customize-agent/knowledge...
+
+      - name: Prepare corpus
+        shell: pwsh
+        run: |
+          if (Test-Path C:\corpus) { Remove-Item C:\corpus -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path C:\corpus | Out-Null
+          $zip = 'C:\corpus\luohe-corpus.zip'
+          Invoke-WebRequest -Uri 'https://github.com/Pan-jijian/customize-agent-corpus/releases/download/corpus-luohe-20261209/luohe-corpus.zip' -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath C:\corpus -Force
+          $dirs = @(Get-ChildItem C:\corpus -Directory)
+          if ($dirs.Count -ne 1) { throw "expected one corpus directory, got $($dirs.Count)" }
+          Move-Item $dirs[0].FullName C:\corpus\luohe
+          Get-ChildItem C:\corpus\luohe | Select-Object -First 10 Name
+
+      - name: Run real corpus import / search / delete
+        working-directory: repo
+        shell: bash
+        run: |
+          export KB_REAL_CORPUS_DIR='C:/corpus/luohe'
+          export KB_REAL_DELETE_FILES=10
+          pnpm exec vitest run --config vitest.manual.config.ts \
+            test/packages/knowledge/realCorpusImport.manual.ts --reporter=verbose 2>&1 | tee real-import.log
+
+      - name: Summarize result
+        if: always()
+        working-directory: repo
+        shell: bash
+        run: |
+          echo "## Windows real import" >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          grep 'KB_REAL_IMPORT_RESULT' real-import.log >> "$GITHUB_STEP_SUMMARY" || echo 'no result' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kb-real-import-windows
+          path: repo/real-import.log
+          if-no-files-found: ignore

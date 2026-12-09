@@ -1,0 +1,224 @@
+# Windows x64 desktop installer build.
+#
+# Runs in this public repo (free Windows Actions minutes). Checks out the private
+# code repo with a read-only deploy key, builds the NSIS installer + electron-updater
+# manifests, and uploads them directly to frmtcj.com. No installer is published here.
+
+name: Desktop Build (Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      main_ref:
+        description: "Private code repo ref (branch/tag/commit)"
+        required: true
+        default: development
+
+permissions:
+  contents: read
+
+env:
+  DESKTOP_RELEASE_CHANNEL: test
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: repo
+    env:
+      ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
+      ELECTRON_BUILDER_BINARIES_MIRROR: https://npmmirror.com/mirrors/electron-builder-binaries/
+    steps:
+      - name: Checkout private code (read-only deploy key)
+        uses: actions/checkout@v4
+        with:
+          repository: Pan-jijian/customize-agent
+          ref: ${{ inputs.main_ref }}
+          ssh-key: ${{ secrets.MAIN_REPO_DEPLOY_KEY }}
+          path: repo
+
+      - name: Assess Authenticode credentials (fail-closed)
+        id: signing
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          WIN_EXPECTED_CERT_SHA256: ${{ secrets.WIN_EXPECTED_CERT_SHA256 }}
+          DESKTOP_RELEASE_CHANNEL: ${{ env.DESKTOP_RELEASE_CHANNEL }}
+        run: node apps/desktop/scripts/verify-os-signing.cjs --assess-credentials --platform win32-x64 --channel $env:DESKTOP_RELEASE_CHANNEL
+
+      - name: Build Windows CAD sidecar (MSVC, official LibreDWG DLL)
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'libredwg-0.14-win64.zip'
+          for ($i = 1; $i -le 5; $i++) {
+            try {
+              Invoke-WebRequest -Uri 'https://github.com/LibreDWG/libredwg/releases/download/0.14/libredwg-0.14-win64.zip' -OutFile $zip
+              break
+            } catch {
+              Write-Warning "LibreDWG download attempt $i failed: $($_.Exception.Message)"
+              if ($i -eq 5) { throw }
+              Start-Sleep -Seconds 5
+            }
+          }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne '1ad7e15344d20b3426c3435b078d82fb84b35062815946b2cca9c5fc9810fea8') { throw "LibreDWG Windows archive hash mismatch: $hash" }
+          ./packages/cad-native/build-windows.ps1 -LibreDwgWin64Zip $zip
+
+      - name: Verify CAD sidecar
+        shell: pwsh
+        run: |
+          $root = 'packages/cad-native/native/win32-x64'
+          if (-not (Test-Path "$root/cad-native.exe")) { throw "missing CAD sidecar: $root/cad-native.exe" }
+          Get-ChildItem $root | Format-Table Name, Length
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+          cache: pnpm
+          cache-dependency-path: repo/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec turbo run build
+
+      - name: Cache bundled runtimes (Python/Playwright)
+        uses: actions/cache@v4
+        with:
+          path: |
+            repo/apps/desktop/.cache/python-runtime
+            ~/AppData/Local/ms-playwright
+          key: desktop-runtimes-${{ runner.os }}-${{ hashFiles('repo/apps/desktop/config/python-runtime.json', 'repo/apps/desktop/config/playwright-runtime.json', 'repo/apps/server/package.json') }}
+
+      - name: Cache reranker model
+        uses: actions/cache@v4
+        with:
+          path: repo/apps/desktop/resources/models/bge-reranker-base
+          key: bge-reranker-base-q8-v1
+
+      - name: Prepare reranker model
+        run: node apps/desktop/scripts/prepare-reranker-model.cjs
+
+      - name: Build PDF native addon and sidecar
+        run: node apps/desktop/scripts/build-pdf-native.cjs
+
+      - name: Prepare desktop resources
+        run: pnpm --filter @customize-agent/desktop prepare:resources -- --skip-build
+
+      - name: Smoke test server startup and /api/health
+        run: node apps/desktop/scripts/server-startup-smoke.cjs
+
+      - name: Verify bundled runtimes and sandbox helper
+        shell: pwsh
+        run: |
+          node apps/desktop/scripts/verify-runtime-resources.cjs
+          $helperMeta = Get-Content apps/desktop/resources/sandbox-helper/sandbox-helper-meta.json -Raw | ConvertFrom-Json
+          If (-not $helperMeta.built) { throw "sandbox helper not built: $($helperMeta.error)" }
+          If ($env:DESKTOP_RELEASE_CHANNEL -ne 'stable') {
+            Write-Warning 'Windows sandbox helper canary skipped for test build; AppContainer helper is marked blocked'
+            return
+          }
+          $python = Join-Path $PWD 'apps/desktop/resources/python/python.exe'
+          $helper = Join-Path $PWD 'apps/desktop/resources/sandbox-helper/sandbox-helper.exe'
+          $work = Join-Path $env:RUNNER_TEMP 'frmt-sandbox-helper-canary'
+          If (Test-Path $work) { Remove-Item $work -Recurse -Force }
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $codePath = Join-Path $work 'tool.py'
+          $resultPath = Join-Path $env:RUNNER_TEMP 'frmt-sandbox-helper-result.json'
+          Remove-Item $resultPath -ErrorAction SilentlyContinue
+          Set-Content -Path $codePath -Encoding UTF8 -Value 'import json, os; open("out.txt", "w").write("ok"); print(json.dumps({"ok": True}))'
+          & $helper --python $python --code $codePath --workdir $work --input-paths '[]' --wall-ms 10000 --memory-mb 256 --process-count 16 --output-bytes 100000 --result $resultPath
+          If ($LASTEXITCODE -ne 0) { throw "sandbox helper exited $LASTEXITCODE" }
+          $result = Get-Content $resultPath -Raw | ConvertFrom-Json
+          If ($result.exitCode -ne 0) { throw "sandbox helper run failed: $($result | ConvertTo-Json -Compress)" }
+          If (-not (Test-Path (Join-Path $work 'out.txt'))) { throw 'sandbox helper did not allow workspace write' }
+          If (-not (Select-String -Path (Join-Path $work 'sandbox-out.txt') -Pattern '"ok"' -Quiet)) { throw 'sandbox helper stdout missing' }
+
+      - name: Verify build identity (pre-package)
+        run: node scripts/verify-build-identity.mjs --static --require-resources --require-head --allow-pending-package-sha
+
+      - name: Build NSIS installer
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          WIN_SIGNING_REQUIRED: ${{ steps.signing.outputs.signed }}
+        run: |
+          $extra = @()
+          if ($env:WIN_SIGNING_REQUIRED -eq 'true') { $extra = @('--', '--config.win.forceCodeSigning=true') }
+          for ($i = 1; $i -le 3; $i++) {
+            pnpm --filter @customize-agent/desktop build:win @extra
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Write-Warning "build:win attempt $i failed with exit code $LASTEXITCODE"
+            Start-Sleep -Seconds 10
+          }
+          exit 1
+
+      - name: Verify packaged build identity
+        run: node scripts/verify-build-identity.mjs --static --require-resources --require-head --require-package-sha
+
+      - name: Verify electron-updater artifacts
+        run: node apps/desktop/scripts/verify-desktop-artifacts.cjs --platform win32-x64
+
+      - name: Verify Authenticode and write signing evidence
+        shell: pwsh
+        env:
+          DESKTOP_RELEASE_CHANNEL: ${{ env.DESKTOP_RELEASE_CHANNEL }}
+          WIN_RELEASE_SIGNING: ${{ steps.signing.outputs.release_eligible }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          WIN_EXPECTED_CERT_SHA256: ${{ secrets.WIN_EXPECTED_CERT_SHA256 }}
+        run: |
+          $installer = Get-ChildItem apps/desktop/dist/*.exe | Select-Object -First 1
+          if (-not $installer) { throw 'NSIS installer not found' }
+          $args = @('apps/desktop/scripts/verify-os-signing.cjs','--platform','win32-x64','--channel',$env:DESKTOP_RELEASE_CHANNEL,'--artifact',$installer.FullName)
+          if ($env:WIN_RELEASE_SIGNING -eq 'true') { $args += '--require' }
+          node @args
+
+      - name: Smoke test installed NSIS package
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem apps/desktop/dist/*.exe | Select-Object -First 1
+          if (-not $installer) { throw 'NSIS installer not found' }
+          $target = Join-Path $env:RUNNER_TEMP 'frmt-installed'
+          if (Test-Path $target) { Remove-Item $target -Recurse -Force }
+          Start-Process -FilePath $installer.FullName -ArgumentList @('/S', "/D=$target") -Wait
+          $exe = Join-Path $target 'FRMT.exe'
+          if (-not (Test-Path $exe)) { throw "installed FRMT.exe missing: $exe" }
+          $smokeOut = Join-Path $env:RUNNER_TEMP 'frmt-smoke.out'
+          $smokeErr = Join-Path $env:RUNNER_TEMP 'frmt-smoke.err'
+          Remove-Item $smokeOut, $smokeErr -ErrorAction SilentlyContinue
+          $smoke = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -Wait -PassThru -RedirectStandardOutput $smokeOut -RedirectStandardError $smokeErr
+          Get-Content $smokeOut -ErrorAction SilentlyContinue | Write-Host
+          Get-Content $smokeErr -ErrorAction SilentlyContinue | Write-Host
+          $smokeMarker = if (Test-Path $smokeOut) { Select-String -Path $smokeOut -Pattern 'DESKTOP_SMOKE_OK' -Quiet } else { $false }
+          if ($smoke.ExitCode -ne 0 -or -not $smokeMarker) {
+            throw "installed package smoke test failed: exit=$($smoke.ExitCode)"
+          }
+
+      - name: Build electron-updater manifests
+        shell: pwsh
+        run: |
+          $version = node -p "require('./apps/desktop/package.json').version"
+          node scripts/publish-electron-update.mjs --artifacts apps/desktop/dist --out apps/desktop/dist/publish --version $version --base-url https://frmtcj.com/updates --notes-file apps/desktop/RELEASE_NOTES.md
+
+      - name: Upload installer and manifests to frmtcj.com
+        shell: pwsh
+        env:
+          DEPLOY_KEY: ${{ secrets.FRMT_DEPLOY_SSH_KEY }}
+        run: |
+          if (-not $env:DEPLOY_KEY) { throw 'FRMT_DEPLOY_SSH_KEY is not configured' }
+          $key = Join-Path $env:RUNNER_TEMP 'frmt_deploy'
+          [IO.File]::WriteAllText($key, $env:DEPLOY_KEY)
+          icacls $key /inheritance:r /grant:r "$($env:USERNAME):(R)" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.ssh" | Out-Null
+          ssh-keyscan -H 49.232.18.86 >> "$env:USERPROFILE\.ssh\known_hosts" 2>$null
+          $files = Get-ChildItem 'apps/desktop/dist/publish' -File | Select-Object -ExpandProperty FullName
+          if (-not $files) { throw 'no publish artifacts' }
+          scp -i $key -o StrictHostKeyChecking=yes @files 'frmt-deploy@49.232.18.86:/srv/frmt/updates/'
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $version = node -p "require('./apps/desktop/package.json').version"
+          ssh -i $key -o StrictHostKeyChecking=yes frmt-deploy@49.232.18.86 "sha256sum /srv/frmt/updates/FRMT-$version-x64.exe; stat -c%s /srv/frmt/updates/FRMT-$version-x64.exe"

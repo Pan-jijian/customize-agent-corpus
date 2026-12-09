@@ -212,13 +212,18 @@ jobs:
         run: |
           if (-not $env:DEPLOY_KEY) { throw 'FRMT_DEPLOY_SSH_KEY is not configured' }
           $key = Join-Path $env:RUNNER_TEMP 'frmt_deploy'
-          [IO.File]::WriteAllText($key, $env:DEPLOY_KEY)
+          $content = ($env:DEPLOY_KEY -replace "`r`n", "`n").TrimEnd("`n") + "`n"
+          if (-not $content.StartsWith('-----BEGIN OPENSSH PRIVATE KEY-----')) { throw 'DEPLOY_KEY is not an OpenSSH private key' }
+          [IO.File]::WriteAllText($key, $content, [Text.UTF8Encoding]::new($false))
           icacls $key /inheritance:r /grant:r "$($env:USERNAME):(R)" | Out-Null
           New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.ssh" | Out-Null
           ssh-keyscan -H 49.232.18.86 >> "$env:USERPROFILE\.ssh\known_hosts" 2>$null
+          $sshOpts = @('-i', $key, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'IdentitiesOnly=yes', '-o', 'PreferredAuthentications=publickey', '-o', 'PasswordAuthentication=no')
+          ssh @sshOpts frmt-deploy@49.232.18.86 'test -w /srv/frmt/updates && echo SSH_OK'
+          if ($LASTEXITCODE -ne 0) { throw "deploy key login failed: $LASTEXITCODE" }
           $files = Get-ChildItem 'apps/desktop/dist/publish' -File | Select-Object -ExpandProperty FullName
           if (-not $files) { throw 'no publish artifacts' }
-          scp -i $key -o StrictHostKeyChecking=yes @files 'frmt-deploy@49.232.18.86:/srv/frmt/updates/'
+          scp @sshOpts @files 'frmt-deploy@49.232.18.86:/srv/frmt/updates/'
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $version = node -p "require('./apps/desktop/package.json').version"
-          ssh -i $key -o StrictHostKeyChecking=yes frmt-deploy@49.232.18.86 "sha256sum /srv/frmt/updates/FRMT-$version-x64.exe; stat -c%s /srv/frmt/updates/FRMT-$version-x64.exe"
+          ssh @sshOpts frmt-deploy@49.232.18.86 "sha256sum /srv/frmt/updates/FRMT-$version-x64.exe; stat -c%s /srv/frmt/updates/FRMT-$version-x64.exe"

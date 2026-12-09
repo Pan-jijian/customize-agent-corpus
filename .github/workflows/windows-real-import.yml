@@ -79,6 +79,17 @@ jobs:
         working-directory: repo
         run: pnpm exec turbo run build --filter=@customize-agent/knowledge...
 
+      # 随包重排模型：搜索验证使用本地交叉编码器（与安装包 extraResources 同源文件）。
+      - name: Cache reranker model
+        uses: actions/cache@v4
+        with:
+          path: repo/apps/desktop/resources/models/bge-reranker-base
+          key: bge-reranker-base-q8-v1
+
+      - name: Prepare reranker model
+        working-directory: repo
+        run: node apps/desktop/scripts/prepare-reranker-model.cjs
+
       - name: Prepare corpus
         shell: pwsh
         run: |
@@ -98,6 +109,7 @@ jobs:
         run: |
           export KB_REAL_CORPUS_DIR='C:/corpus/luohe'
           export KB_REAL_DELETE_FILES=10
+          export KB_RERANKER_MODEL_PATH="$(cygpath -w "$PWD/apps/desktop/resources/models/bge-reranker-base")"
           pnpm exec vitest run --config vitest.manual.config.ts \
             test/packages/knowledge/realCorpusImport.manual.ts --reporter=verbose 2>&1 | tee real-import.log
 

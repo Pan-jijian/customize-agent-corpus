@@ -13,6 +13,10 @@ on:
         description: "Private code repo ref (branch/tag/commit)"
         required: true
         default: development
+      direct_upload:
+        description: "直接 scp 到 frmtcj.com；跨境链路慢时设为 false，改用 artifact 本机上传"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -205,7 +209,16 @@ jobs:
           $version = node -p "require('./apps/desktop/package.json').version"
           node scripts/publish-electron-update.mjs --artifacts apps/desktop/dist --out apps/desktop/dist/publish --version $version --base-url https://frmtcj.com/updates --notes-file apps/desktop/RELEASE_NOTES.md
 
+      - name: Upload publish artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: frmt-win-x64-${{ github.run_id }}
+          path: repo/apps/desktop/dist/publish/*
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Upload installer and manifests to frmtcj.com
+        if: ${{ inputs.direct_upload }}
         shell: pwsh
         env:
           DEPLOY_KEY: ${{ secrets.FRMT_DEPLOY_SSH_KEY }}

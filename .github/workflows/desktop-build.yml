@@ -200,11 +200,25 @@ jobs:
             throw "installed package smoke test failed: exit=$($smoke.ExitCode)"
           }
 
+      - name: Build application-layer manifest and delta patch
+        shell: pwsh
+        run: |
+          $version = node -p "require('./apps/desktop/package.json').version"
+          New-Item -ItemType Directory -Force -Path apps/desktop/dist/app-layer | Out-Null
+          node scripts/build-app-layer-update.mjs --server-dir apps/desktop/resources/server --resources-dir apps/desktop/resources --out-dir apps/desktop/dist/app-layer --version $version --platform win32 --arch x64 --previous-manifest-url https://frmtcj.com/updates/app/win32-x64/manifest.json.gz
+
       - name: Build electron-updater manifests
         shell: pwsh
         run: |
           $version = node -p "require('./apps/desktop/package.json').version"
           node scripts/publish-electron-update.mjs --artifacts apps/desktop/dist --out apps/desktop/dist/publish --version $version --base-url https://frmtcj.com/updates --notes-file apps/desktop/RELEASE_NOTES.md
+
+      - name: Stage application-layer update files
+        shell: pwsh
+        run: |
+          $dest = 'apps/desktop/dist/publish/app/win32-x64'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item 'apps/desktop/dist/app-layer/*' $dest -Force
 
       - name: Upload publish artifact
         uses: actions/upload-artifact@v4
@@ -238,5 +252,14 @@ jobs:
           if (-not $files) { throw 'no publish artifacts' }
           scp @sshOpts @files 'frmt-deploy@49.232.18.86:/srv/frmt/updates/'
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (Test-Path 'apps/desktop/dist/publish/app/win32-x64') {
+            ssh @sshOpts frmt-deploy@49.232.18.86 'mkdir -p /srv/frmt/updates/app/win32-x64'
+            if ($LASTEXITCODE -ne 0) { throw "app-layer directory create failed: $LASTEXITCODE" }
+            $appFiles = Get-ChildItem 'apps/desktop/dist/publish/app/win32-x64' -File | Select-Object -ExpandProperty FullName
+            if ($appFiles) {
+              scp @sshOpts @appFiles 'frmt-deploy@49.232.18.86:/srv/frmt/updates/app/win32-x64/'
+              if ($LASTEXITCODE -ne 0) { exit 1 }
+            }
+          }
           $version = node -p "require('./apps/desktop/package.json').version"
           ssh @sshOpts frmt-deploy@49.232.18.86 "sha256sum /srv/frmt/updates/FRMT-$version-x64.exe; stat -c%s /srv/frmt/updates/FRMT-$version-x64.exe"

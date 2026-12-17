@@ -106,9 +106,6 @@ jobs:
       - name: Prepare reranker model
         run: node apps/desktop/scripts/prepare-reranker-model.cjs
 
-      - name: Build PDF native addon and sidecar
-        run: node apps/desktop/scripts/build-pdf-native.cjs
-
       - name: Prepare desktop resources
         run: pnpm --filter @customize-agent/desktop prepare:resources -- --skip-build
 

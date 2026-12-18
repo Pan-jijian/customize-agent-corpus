@@ -17,6 +17,10 @@ on:
         description: "直接 scp 到 frmtcj.com；跨境链路慢时设为 false，改用 artifact 本机上传"
         type: boolean
         default: true
+      compat_previous_fingerprint:
+        description: "可选：允许为该旧基础运行时指纹生成一次兼容应用层增量补丁"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -202,10 +206,25 @@ jobs:
 
       - name: Build application-layer manifest and delta patch
         shell: pwsh
+        env:
+          COMPAT_PREVIOUS_FINGERPRINT: ${{ inputs.compat_previous_fingerprint }}
         run: |
           $version = node -p "require('./apps/desktop/package.json').version"
           New-Item -ItemType Directory -Force -Path apps/desktop/dist/app-layer | Out-Null
-          node scripts/build-app-layer-update.mjs --server-dir apps/desktop/resources/server --resources-dir apps/desktop/resources --out-dir apps/desktop/dist/app-layer --version $version --platform win32 --arch x64 --previous-manifest-url https://frmtcj.com/updates/app/win32-x64/manifest.json.gz
+          $cmdArgs = @(
+            'scripts/build-app-layer-update.mjs',
+            '--server-dir', 'apps/desktop/resources/server',
+            '--resources-dir', 'apps/desktop/resources',
+            '--out-dir', 'apps/desktop/dist/app-layer',
+            '--version', $version,
+            '--platform', 'win32',
+            '--arch', 'x64',
+            '--previous-manifest-url', 'https://frmtcj.com/updates/app/win32-x64/manifest.json.gz'
+          )
+          if ($env:COMPAT_PREVIOUS_FINGERPRINT) {
+            $cmdArgs += @('--compat-previous-fingerprint', $env:COMPAT_PREVIOUS_FINGERPRINT)
+          }
+          & node @cmdArgs
 
       - name: Build electron-updater manifests
         shell: pwsh

@@ -69,11 +69,6 @@ jobs:
           if (-not (Test-Path "$root/cad-native.exe")) { throw "missing CAD sidecar: $root/cad-native.exe" }
           Get-ChildItem $root | Format-Table Name, Length
 
-      # PDF native addon（与 desktop-build 同步骤）：真实 PDF 解析/OCR 必需。
-      - name: Build PDF native addon
-        working-directory: repo
-        run: node apps/desktop/scripts/build-pdf-native.cjs
-
       # 真实导入使用生产 dist（OCR 子进程按 dist 相对路径加载模型/worker）。
       - name: Build knowledge package (dist)
         working-directory: repo
@@ -89,6 +84,12 @@ jobs:
       - name: Prepare reranker model
         working-directory: repo
         run: node apps/desktop/scripts/prepare-reranker-model.cjs
+
+      - name: Run knowledge upload and memory regression tests
+        working-directory: repo
+        shell: bash
+        run: |
+          pnpm exec vitest run             test/packages/knowledge/native-path-and-provider-pool.test.ts             test/packages/knowledge/pdf-content-read-closure.test.ts             test/packages/knowledge/pdf-inspection-lifetime.test.ts             test/packages/knowledge/pdfium-native-render.test.ts             test/packages/knowledge/extraction-prefetcher-alias.test.ts             test/packages/knowledge/index-job-progress.test.ts             test/packages/knowledge/upload-failure-isolation.test.ts 2>&1 | tee regression-tests.log
 
       - name: Prepare corpus
         shell: pwsh
@@ -128,5 +129,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kb-real-import-windows
-          path: repo/real-import.log
+          path: |
+            repo/real-import.log
+            repo/regression-tests.log
           if-no-files-found: ignore

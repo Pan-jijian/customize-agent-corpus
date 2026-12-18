@@ -21,6 +21,10 @@ on:
         description: "可选：允许为该旧基础运行时指纹生成一次兼容应用层增量补丁"
         required: false
         default: ""
+      compatible_base_fingerprints:
+        description: "可选：逗号分隔的兼容基础运行时指纹（客户端多指纹兼容列表）"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -208,6 +212,7 @@ jobs:
         shell: pwsh
         env:
           COMPAT_PREVIOUS_FINGERPRINT: ${{ inputs.compat_previous_fingerprint }}
+          COMPATIBLE_BASE_FINGERPRINTS: ${{ inputs.compatible_base_fingerprints }}
         run: |
           $version = node -p "require('./apps/desktop/package.json').version"
           New-Item -ItemType Directory -Force -Path apps/desktop/dist/app-layer | Out-Null
@@ -223,6 +228,9 @@ jobs:
           )
           if ($env:COMPAT_PREVIOUS_FINGERPRINT) {
             $cmdArgs += @('--compat-previous-fingerprint', $env:COMPAT_PREVIOUS_FINGERPRINT)
+          }
+          if ($env:COMPATIBLE_BASE_FINGERPRINTS) {
+            $cmdArgs += @('--compatible-base-fingerprints', $env:COMPATIBLE_BASE_FINGERPRINTS)
           }
           & node @cmdArgs
 

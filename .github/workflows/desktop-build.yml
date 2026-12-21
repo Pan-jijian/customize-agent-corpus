@@ -98,7 +98,7 @@ jobs:
       - run: pnpm exec turbo run build
       - name: Verify desktop shell/app-layer update contracts
         run: |
-          pnpm exec vitest run apps/desktop/test/appLayerUpdater.test.ts apps/desktop/test/shellResolver.test.ts apps/desktop/test/desktopShellManifest.test.ts apps/desktop/test/desktopShellBoot.test.ts apps/desktop/test/ipcRegistration.test.ts --reporter=dot
+          pnpm exec vitest run apps/desktop/test/appLayerUpdater.test.ts apps/desktop/test/shellResolver.test.ts apps/desktop/test/desktopShellManifest.test.ts apps/desktop/test/desktopShellEntry.test.ts apps/desktop/test/desktopShellBoot.test.ts apps/desktop/test/ipcRegistration.test.ts --reporter=dot
 
       - name: Cache bundled runtimes (Python/Playwright)
         uses: actions/cache@v4

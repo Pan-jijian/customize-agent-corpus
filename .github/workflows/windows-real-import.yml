@@ -97,6 +97,20 @@ jobs:
           if (-not (Test-Path "$root/cad-native.exe")) { throw "missing CAD sidecar: $root/cad-native.exe" }
           Get-ChildItem $root | Format-Table Name, Length
 
+      - name: Build Windows PDFium sidecar
+        shell: pwsh
+        working-directory: repo
+        run: ./packages/pdf-native/build-windows.ps1
+
+      - name: Verify PDFium sidecar
+        shell: pwsh
+        working-directory: repo
+        run: |
+          $root = 'packages/pdf-native/native/win32-x64'
+          if (-not (Test-Path "$root/pdf-native.exe")) { throw "missing PDFium sidecar: $root/pdf-native.exe" }
+          if (-not (Test-Path "$root/pdfium.dll")) { throw "missing PDFium library: $root/pdfium.dll" }
+          Get-ChildItem $root | Format-Table Name, Length
+
       # 真实导入使用生产 dist（OCR 子进程按 dist 相对路径加载模型/worker）。
       - name: Build knowledge package (dist)
         working-directory: repo

@@ -96,6 +96,9 @@ jobs:
           cache-dependency-path: repo/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec turbo run build
+      - name: Verify desktop shell/app-layer update contracts
+        run: |
+          pnpm exec vitest run apps/desktop/test/appLayerUpdater.test.ts apps/desktop/test/shellResolver.test.ts apps/desktop/test/desktopShellManifest.test.ts apps/desktop/test/desktopShellBoot.test.ts apps/desktop/test/ipcRegistration.test.ts --reporter=dot
 
       - name: Cache bundled runtimes (Python/Playwright)
         uses: actions/cache@v4
@@ -207,6 +210,12 @@ jobs:
           if ($smoke.ExitCode -ne 0 -or -not $smokeMarker) {
             throw "installed package smoke test failed: exit=$($smoke.ExitCode)"
           }
+
+      - name: Verify installed desktop shell boot (active layer + broken-layer fallback)
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'frmt-installed'
+          node apps/desktop/scripts/verify-installed-shell-boot.cjs --installed-dir $target
 
       - name: Build application-layer manifest and delta patch
         shell: pwsh

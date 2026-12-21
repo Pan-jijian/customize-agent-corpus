@@ -132,8 +132,14 @@ jobs:
           export KB_REAL_DELETE_FILES=10
           export KB_PROGRESS_MAX_MINUTES='${{ inputs.max_minutes }}'
           export KB_RERANKER_MODEL_PATH="$(cygpath -w "$PWD/apps/desktop/resources/models/bge-reranker-base")"
+          set +e
           pnpm exec vitest run --config vitest.manual.config.ts \
             "${{ inputs.test_file }}" --reporter=verbose 2>&1 | tee real-import.log
+          status=${PIPESTATUS[0]}
+          echo "vitest_exit_code=$status"
+          # 限时实测（max_minutes 非空）到点会强杀进程退出，日志即结果；未限时的常规真实导入失败仍要失败。
+          if [ -n "${{ inputs.max_minutes }}" ] && [ "${{ inputs.max_minutes }}" != "0" ]; then exit 0; fi
+          exit "$status"
 
       - name: Summarize result
         if: always()

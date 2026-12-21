@@ -13,6 +13,26 @@ on:
         description: '私有主仓库 ref（分支/tag/commit）'
         required: true
         default: development
+      corpus_release:
+        description: '本仓库 Release tag（语料 zip 所在）'
+        required: true
+        default: corpus-luohe-20261209
+      corpus_asset:
+        description: '语料 zip 资产文件名'
+        required: true
+        default: luohe-corpus.zip
+      corpus_name:
+        description: '解压后的语料目录名（C:\corpus\<name>）'
+        required: true
+        default: luohe
+      test_file:
+        description: 'manual 实测脚本路径'
+        required: true
+        default: test/packages/knowledge/realCorpusImport.manual.ts
+      max_minutes:
+        description: '实测脚本最长运行分钟数（0=不限，空=默认）'
+        required: false
+        default: ''
 
 jobs:
   real-import:
@@ -96,23 +116,24 @@ jobs:
         run: |
           if (Test-Path C:\corpus) { Remove-Item C:\corpus -Recurse -Force }
           New-Item -ItemType Directory -Force -Path C:\corpus | Out-Null
-          $zip = 'C:\corpus\luohe-corpus.zip'
-          Invoke-WebRequest -Uri 'https://github.com/Pan-jijian/customize-agent-corpus/releases/download/corpus-luohe-20261209/luohe-corpus.zip' -OutFile $zip
+          $zip = 'C:\corpus\corpus.zip'
+          Invoke-WebRequest -Uri 'https://github.com/Pan-jijian/customize-agent-corpus/releases/download/${{ inputs.corpus_release }}/${{ inputs.corpus_asset }}' -OutFile $zip
           Expand-Archive -Path $zip -DestinationPath C:\corpus -Force
-          $dirs = @(Get-ChildItem C:\corpus -Directory)
+          $dirs = @(Get-ChildItem C:\corpus -Directory | Where-Object { $_.Name -ne '__MACOSX' })
           if ($dirs.Count -ne 1) { throw "expected one corpus directory, got $($dirs.Count)" }
-          Move-Item $dirs[0].FullName C:\corpus\luohe
-          Get-ChildItem C:\corpus\luohe | Select-Object -First 10 Name
+          Move-Item $dirs[0].FullName "C:\corpus\${{ inputs.corpus_name }}"
+          Get-ChildItem "C:\corpus\${{ inputs.corpus_name }}" | Select-Object -First 10 Name
 
       - name: Run real corpus import / search / delete
         working-directory: repo
         shell: bash
         run: |
-          export KB_REAL_CORPUS_DIR='C:/corpus/luohe'
+          export KB_REAL_CORPUS_DIR='C:/corpus/${{ inputs.corpus_name }}'
           export KB_REAL_DELETE_FILES=10
+          export KB_PROGRESS_MAX_MINUTES='${{ inputs.max_minutes }}'
           export KB_RERANKER_MODEL_PATH="$(cygpath -w "$PWD/apps/desktop/resources/models/bge-reranker-base")"
           pnpm exec vitest run --config vitest.manual.config.ts \
-            test/packages/knowledge/realCorpusImport.manual.ts --reporter=verbose 2>&1 | tee real-import.log
+            "${{ inputs.test_file }}" --reporter=verbose 2>&1 | tee real-import.log
 
       - name: Summarize result
         if: always()
@@ -121,7 +142,7 @@ jobs:
         run: |
           echo "## Windows real import" >> "$GITHUB_STEP_SUMMARY"
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
-          grep 'KB_REAL_IMPORT_RESULT' real-import.log >> "$GITHUB_STEP_SUMMARY" || echo 'no result' >> "$GITHUB_STEP_SUMMARY"
+          grep -E 'KB_REAL_IMPORT_RESULT|KB_IMPORT_BUDGET|KB_IMPORT_PROGRESS_RESULT' real-import.log >> "$GITHUB_STEP_SUMMARY" || echo 'no result' >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload log

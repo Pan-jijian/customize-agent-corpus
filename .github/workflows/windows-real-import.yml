@@ -33,6 +33,14 @@ on:
         description: '实测脚本最长运行分钟数（0=不限，空=默认）'
         required: false
         default: ''
+      ocr_children:
+        description: '可选：覆盖 OCR 子进程并发数（KB_PDF_PAGE_CONCURRENCY）'
+        required: false
+        default: ''
+      ocr_threads:
+        description: '可选：覆盖 OCR 会话线程（CUSTOMIZE_KB_OCR_THREADS，如 det=2,rec=2,ori=1）'
+        required: false
+        default: ''
 
 jobs:
   real-import:
@@ -132,6 +140,8 @@ jobs:
           export KB_REAL_DELETE_FILES=10
           export KB_PROGRESS_MAX_MINUTES='${{ inputs.max_minutes }}'
           export KB_RERANKER_MODEL_PATH="$(cygpath -w "$PWD/apps/desktop/resources/models/bge-reranker-base")"
+          if [ -n "${{ inputs.ocr_children }}" ]; then export KB_PDF_PAGE_CONCURRENCY='${{ inputs.ocr_children }}'; fi
+          if [ -n "${{ inputs.ocr_threads }}" ]; then export CUSTOMIZE_KB_OCR_THREADS='${{ inputs.ocr_threads }}'; fi
           set +e
           pnpm exec vitest run --config vitest.manual.config.ts \
             "${{ inputs.test_file }}" --reporter=verbose 2>&1 | tee real-import.log

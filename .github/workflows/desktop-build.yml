@@ -86,12 +86,6 @@ jobs:
           if (-not (Test-Path "$root/cad-native.exe")) { throw "missing CAD sidecar: $root/cad-native.exe" }
           Get-ChildItem $root | Format-Table Name, Length
 
-      - name: Cache GPU shader dependencies
-        uses: actions/cache@v4
-        with:
-          path: repo/packages/ocr-native-rapid/.cache/gpu-deps
-          key: rapid-gpu-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('repo/packages/ocr-native-rapid/scripts/fetch-gpu-deps.cjs') }}
-
       - name: Build Windows PDFium sidecar
         shell: pwsh
         run: ./packages/pdf-native/build-windows.ps1
@@ -106,8 +100,6 @@ jobs:
 
       - name: Build Windows OCR Rapid sidecar
         shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./packages/ocr-native-rapid/build-windows.ps1
 
       - name: Verify OCR Rapid sidecar

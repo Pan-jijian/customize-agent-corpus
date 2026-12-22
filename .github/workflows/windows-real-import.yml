@@ -111,6 +111,20 @@ jobs:
           if (-not (Test-Path "$root/pdfium.dll")) { throw "missing PDFium library: $root/pdfium.dll" }
           Get-ChildItem $root | Format-Table Name, Length
 
+      - name: Build Windows RapidOCR sidecar
+        shell: pwsh
+        working-directory: repo
+        run: ./packages/ocr-native-rapid/build-windows.ps1
+
+      - name: Verify RapidOCR sidecar and smoke
+        shell: pwsh
+        working-directory: repo
+        run: |
+          $root = 'packages/ocr-native-rapid/native/win32-x64'
+          if (-not (Test-Path "$root/ocr-native-rapid.exe")) { throw "missing RapidOCR sidecar: $root/ocr-native-rapid.exe" }
+          Get-ChildItem $root | Format-Table Name, Length
+          node packages/ocr-native-rapid/scripts/smoke-test.cjs
+
       # 真实导入使用生产 dist（OCR 子进程按 dist 相对路径加载模型/worker）。
       - name: Build knowledge package (dist)
         working-directory: repo

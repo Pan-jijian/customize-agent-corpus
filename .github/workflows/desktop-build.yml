@@ -14,9 +14,9 @@ on:
         required: true
         default: development
       direct_upload:
-        description: "直接 scp 到 frmtcj.com；跨境链路慢时设为 false，改用 artifact 本机上传"
+        description: "直接 scp 到 frmtcj.com（默认禁止；Windows 发版必须走 artifact 本地上传）"
         type: boolean
-        default: true
+        default: false
       compat_previous_fingerprint:
         description: "可选：允许为该旧基础运行时指纹生成一次兼容应用层增量补丁"
         required: false

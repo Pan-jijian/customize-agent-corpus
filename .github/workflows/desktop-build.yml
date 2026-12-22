@@ -86,6 +86,37 @@ jobs:
           if (-not (Test-Path "$root/cad-native.exe")) { throw "missing CAD sidecar: $root/cad-native.exe" }
           Get-ChildItem $root | Format-Table Name, Length
 
+      - name: Cache GPU shader dependencies
+        uses: actions/cache@v4
+        with:
+          path: repo/packages/ocr-native-rapid/.cache/gpu-deps
+          key: rapid-gpu-deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('repo/packages/ocr-native-rapid/scripts/fetch-gpu-deps.cjs') }}
+
+      - name: Build Windows PDFium sidecar
+        shell: pwsh
+        run: ./packages/pdf-native/build-windows.ps1
+
+      - name: Verify PDFium sidecar
+        shell: pwsh
+        run: |
+          $root = 'packages/pdf-native/native/win32-x64'
+          if (-not (Test-Path "$root/pdf-native.exe")) { throw "missing PDFium sidecar: $root/pdf-native.exe" }
+          if (-not (Test-Path "$root/pdfium.dll")) { throw "missing PDFium library: $root/pdfium.dll" }
+          Get-ChildItem $root | Format-Table Name, Length
+
+      - name: Build Windows OCR Rapid sidecar
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./packages/ocr-native-rapid/build-windows.ps1
+
+      - name: Verify OCR Rapid sidecar
+        shell: pwsh
+        run: |
+          $root = 'packages/ocr-native-rapid/native/win32-x64'
+          if (-not (Test-Path "$root/ocr-native-rapid.exe")) { throw "missing OCR Rapid sidecar: $root/ocr-native-rapid.exe" }
+          Get-ChildItem $root | Format-Table Name, Length
+
       - uses: pnpm/action-setup@v4
         with:
           version: 10.26.1
